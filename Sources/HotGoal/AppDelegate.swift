@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingInitialTarget = false
     private var savedControl: FanControl?
     private var savedControlRestoreAttempted = false
+    private var helperRestartInFlight = false
 
     override init() {
         let defaults = UserDefaults.standard
@@ -81,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configureStatusItem()
         startUpdaterIfBundled()
         configureMenu()
+        restartHelperAfterUpdate()
         refresh()
 
         let refreshTimer = Timer(
@@ -247,6 +249,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func refreshFans() {
+        // The helper being replaced would only answer with replies the app rejects.
+        guard !helperRestartInFlight else {
+            updateFanItems()
+            return
+        }
         let controllerConflict = !NSRunningApplication.runningApplications(
             withBundleIdentifier: "com.crystalidea.macsfancontrol"
         ).isEmpty
@@ -584,6 +591,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateFanItems()
         refreshFans()
+    }
+
+    /// An update leaves the previous build's helper running; see
+    /// `FanHelperServiceManager.helperPredatesCurrentBuild`. The saved control is reapplied by
+    /// the usual restore path once the new helper reports no controller.
+    private func restartHelperAfterUpdate() {
+        guard helperManager.helperPredatesCurrentBuild else { return }
+        helperRestartInFlight = true
+        Task {
+            do {
+                try await helperManager.restartHelper()
+            } catch {
+                if helperManager.state != .requiresApproval { showError(error.localizedDescription) }
+            }
+            helperRestartInFlight = false
+            refreshFans()
+        }
     }
 
     private func finishFanCommand(
