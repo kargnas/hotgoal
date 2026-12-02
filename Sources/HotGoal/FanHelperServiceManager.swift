@@ -58,7 +58,9 @@ final class FanHelperServiceManager {
     /// Stops the running helper and starts one from this bundle. BackgroundTaskManagement keeps
     /// the user's approval across the unregister, so no prompt appears.
     func restartHelper() async throws {
-        try await service.unregister()
+        // A fresh instance, not `service`: the async unregister runs off the MainActor, and Swift 6.1
+        // rejects sending it the non-Sendable SMAppService this actor-isolated object stores.
+        try await SMAppService.daemon(plistName: fanHelperPlistName).unregister()
         // BackgroundTaskManagement can reject an immediate re-registration after a successful unregister.
         try await Task.sleep(for: .seconds(2))
         try register()
