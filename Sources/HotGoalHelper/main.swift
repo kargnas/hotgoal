@@ -104,9 +104,11 @@ do {
 listener.delegate = delegate
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)
-let signalQueue = DispatchQueue(label: "as.kargn.hotgoal.helper.signal")
 let signals = [SIGTERM, SIGINT].map { signalNumber in
-    let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: signalQueue)
+    // The handler is top-level code, so Swift 6 isolates it to the MainActor and traps when it
+    // runs on any other queue, before automatic control is restored. dispatchMain() below
+    // services the main queue.
+    let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
     source.setEventHandler {
         let result = fanService.restoreAutomatic()
         listener.invalidate()

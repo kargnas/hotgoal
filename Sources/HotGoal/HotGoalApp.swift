@@ -100,7 +100,9 @@ enum HotGoalApp {
                 print(helperStatusText())
                 return true
             }
-            service.unregister { error in
+            // @Sendable keeps the closure off the MainActor: ServiceManagement calls it on an
+            // XPC queue, and a MainActor-isolated closure traps there under Swift 6.
+            service.unregister { @Sendable error in
                 if let error {
                     fputs("\(error.localizedDescription)\n", stderr)
                     exit(1)
