@@ -55,7 +55,12 @@ public final class FanService: @unchecked Sendable {
     private func applyControlLocked(_ control: FanControl) throws {
         activeControl = nil
         cancelControlTimerLocked()
-        resetControlStateLocked()
+        // Only the slew history starts over, because it holds targets the previous control wrote.
+        // Temperature samples do not depend on the control and stay, so a full ten-sample average
+        // lets a new target act on this very call. After a control that went more than two seconds
+        // without reading the temperature, TemperatureAverage and CriticalTemperatureGate drop the
+        // old samples on their own.
+        stabilizer = FanTargetStabilizer()
 
         do {
             try reconcileLocked(control)
@@ -148,9 +153,8 @@ public final class FanService: @unchecked Sendable {
         try hardware.restoreAutomatic()
     }
 
-    /// Samples and slew history from before an apply, a restore, or a failed tick describe a
-    /// fan state that no longer holds; carrying them over would mix stale readings into the
-    /// next decision.
+    /// Samples and slew history from before a restore or a failed tick describe a fan state
+    /// that no longer holds; carrying them over would mix stale readings into the next decision.
     private func resetControlStateLocked() {
         temperatureAverage = TemperatureAverage()
         criticalGate = CriticalTemperatureGate()

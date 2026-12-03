@@ -224,7 +224,7 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssertFalse(wakeGate.register(93, at: 10))
     }
 
-    func testFanTargetStabilizerFadesFansInAndQuietsThemQuickly() {
+    func testFanTargetStabilizerFadesFansInAndQuietsThemAtOnce() {
         // M4 Max MacBook Pro fan range.
         func fan(at rpm: Int) -> FanSnapshot {
             FanSnapshot(index: 0, currentRPM: rpm, minimumRPM: 1_350, maximumRPM: 5_777, targetRPM: rpm, mode: 1)
@@ -244,10 +244,10 @@ final class TemperaturePresentationTests: XCTestCase {
         }
 
         let fadeIn = secondsToReach(5_777, from: 1_350)
-        let quiet = secondsToReach(1_350, from: 5_777)
         XCTAssert((45...90).contains(fadeIn), "fade-in took \(fadeIn) s")
-        XCTAssert((5...15).contains(quiet), "quieting took \(quiet) s")
-        // The 90 °C override reaches maximum about as fast as fans quiet down, never in one step.
+        // A lower request lands on the first tick, even from maximum straight to minimum.
+        XCTAssertEqual(secondsToReach(1_350, from: 5_777), 1)
+        // The 90 °C override reaches maximum in about ten seconds, never in one step.
         let override = secondsToReach(5_777, from: 1_350, critical: true)
         XCTAssert((5...15).contains(override), "override took \(override) s")
     }
