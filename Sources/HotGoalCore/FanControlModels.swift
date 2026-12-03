@@ -195,14 +195,14 @@ public struct TemperatureAverage: Sendable {
 
 public struct FanTargetStabilizer: Sendable {
     // Fan noise follows the logarithm of speed (the fan law puts it near 50·log10 of the RPM
-    // ratio, in decibels), so each limit is a fixed number of decibels per second and sounds
+    // ratio, in decibels), so each rise limit is a fixed number of decibels per second and sounds
     // equally smooth near minimum and near maximum speed.
     // Rising takes about a minute from minimum to maximum, so fans fade in under load.
-    // Falling takes about ten seconds, so fans go quiet soon after the heat is gone.
+    // Falling is not limited: a sudden drop in noise is welcome where a sudden rise is not, so
+    // a lower target lands on the same tick the controller asks for it.
     public static let riseDecibelsPerSecond = 0.5
-    public static let fallDecibelsPerSecond = 3.0
-    // The 90 °C override drives every fan to maximum at the falling speed, about ten seconds
-    // from minimum, so even the safety response changes the noise by at most 3 dB per second.
+    // The 90 °C override drives every fan to maximum at 3 dB per second, about ten seconds
+    // from minimum, so even the safety response never jumps to full noise in one step.
     public static let criticalRiseDecibelsPerSecond = 3.0
     // Steps scale with the current speed, so a stopped fan ramps as if it already ran this fast.
     static let rampFloorRPM = 1_000.0
@@ -243,12 +243,10 @@ public struct FanTargetStabilizer: Sendable {
         // A wake or stalled timer must not turn elapsed time into one large RPM jump.
         let elapsed = previousUpdateTime.map { min(max(0, time - $0), 2) } ?? 1
         let riseFactor = pow(10, riseDecibelsPerSecond * elapsed / 50) - 1
-        let fallFactor = 1 - pow(10, -Self.fallDecibelsPerSecond * elapsed / 50)
         let limited = zip(startTargets, requestedTargets).map { previous, requested in
+            guard requested > previous else { return requested }
             let speed = max(Double(previous), Self.rampFloorRPM)
-            return requested > previous
-                ? min(requested, previous + Int(speed * riseFactor))
-                : max(requested, previous - Int(speed * fallFactor))
+            return min(requested, previous + Int(speed * riseFactor))
         }
         previousTargets = limited
         previousUpdateTime = time

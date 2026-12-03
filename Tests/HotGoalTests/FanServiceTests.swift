@@ -21,6 +21,22 @@ final class FanServiceTests: XCTestCase {
         XCTAssertFalse(hardware.writtenTargets.isEmpty)
     }
 
+    func testRaisingTheTargetQuietsTheFansInTheSameCall() throws {
+        let hardware = FakeFanHardware()
+        hardware.temperature = 57
+        let service = FanService(hardware: hardware)
+        try service.setControl(FanControlCodec.encode(.targetTemperature(60))).get()
+        for _ in 1..<TemperatureAverage.sampleCount { service.reconcile() }
+        let writesBeforeChange = hardware.writtenTargets.count
+
+        // The reported case: 57 °C while holding 60 °C, then 70 °C is picked. 13 °C below the new
+        // target asks for 1,690 fewer RPM, more than the fake fan's 2,000 → 1,000 RPM range, so the
+        // fans must reach the minimum inside this one call.
+        try service.setControl(FanControlCodec.encode(.targetTemperature(70))).get()
+        XCTAssertEqual(hardware.writtenTargets.count, writesBeforeChange + 1)
+        XCTAssertEqual(hardware.writtenTargets.last, [1_000])
+    }
+
     func testCriticalTemperatureRampsFansInsteadOfJumpingToMaximum() throws {
         let hardware = FakeFanHardware()
         hardware.temperature = 95

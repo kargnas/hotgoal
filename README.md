@@ -14,13 +14,13 @@ Native macOS menu-bar utility that automatically adjusts fan speed to maintain a
 
 ## Maintain a target temperature
 
-Choose **Maintain Target Temperature** from the menu and select 40–85 °C in 5 °C steps. The privileged helper reads the CPU temperature every second and adjusts each fan's existing SMC target to bring the latest 10-sample average toward your selection.
+Choose **Maintain Target Temperature** from the menu and select 40–85 °C in 5 °C steps. The privileged helper reads the CPU temperature every second and adjusts each fan's existing SMC target to bring the latest 10-sample average toward your selection. Switching between targets keeps the samples already collected, so a new target takes effect immediately.
 
 The feedback loop fades the fans in slowly and quiets them quickly:
 
 - Above the target, it requests 10 additional RPM per degree of error.
 - Below the target, it requests fewer RPM in proportion to the squared error: 10 RPM at 1 °C below, 40 RPM at 2 °C, and 250 RPM at 5 °C. Small steps near the target keep the fans from repeatedly dropping to minimum and spinning back up, and large steps after a load ends slow them down quickly.
-- A separate stabilizer limits how fast the fan noise changes rather than the raw RPM. Using the fan law (noise changes by about 50·log10 of the speed ratio), fans get louder by at most 0.5 dB per second, about a minute from minimum to maximum, and quieter by up to 3 dB per second, about ten seconds back down.
+- A separate stabilizer limits how fast the fans get louder, measured in noise rather than raw RPM. Using the fan law (noise changes by about 50·log10 of the speed ratio), fans get louder by at most 0.5 dB per second, about a minute from minimum to maximum. A lower speed applies on the same one-second tick, so the fans go quiet as soon as the loop asks for it.
 - Inside a ±0.5 °C deadband, it holds the current target to avoid fan hunting.
 - At 90 °C on three consecutive one-second samples, it ramps every fan to the hardware maximum at 3 dB per second, about ten seconds from minimum. Single-sample sensor glitches do not trigger the override.
 
@@ -121,7 +121,7 @@ A local build requires a Developer ID Application or Apple Development signing i
 
 ```text
 $ swift test
-Executed 27 tests, with 0 failures
+Executed 28 tests, with 0 failures
 ```
 
 Licensed under [GPL-3.0-only](LICENSE). MIT notices for Stats, smctl, and MacFanControl remain in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
