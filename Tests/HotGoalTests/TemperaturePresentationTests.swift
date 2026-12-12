@@ -119,12 +119,15 @@ final class TemperaturePresentationTests: XCTestCase {
     }
 
     func testTemperaturePaletteInterpolatesAndClamps() {
-        let healthy = TemperaturePalette.color(for: 45)
-        let warm = TemperaturePalette.color(for: 62.5)
-        let dangerous = TemperaturePalette.color(for: 80)
+        let cool = TemperaturePalette.color(for: 40)
+        let healthy = TemperaturePalette.color(for: 55)
+        let warm = TemperaturePalette.color(for: 70)
+        let dangerous = TemperaturePalette.color(for: 85)
 
-        XCTAssertEqual(TemperaturePalette.color(for: 0), healthy)
+        XCTAssertEqual(TemperaturePalette.color(for: 0), cool)
         XCTAssertEqual(TemperaturePalette.color(for: 100), dangerous)
+        XCTAssertEqual(TemperaturePalette.color(for: .nan), dangerous)
+        XCTAssertEqual(cool.blue, 1, accuracy: 0.001)
         XCTAssertEqual(healthy.green, Double(0xE0) / 255, accuracy: 0.001)
         XCTAssertEqual(warm.red, 1, accuracy: 0.001)
         XCTAssertEqual(dangerous.green, Double(0x45) / 255, accuracy: 0.001)

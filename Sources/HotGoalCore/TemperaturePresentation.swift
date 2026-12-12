@@ -28,12 +28,12 @@ public struct ThermalColor: Equatable, Sendable {
 }
 
 public enum TemperaturePalette {
-    // 45 °C is healthy and 80 °C is already dangerous, so the palette reaches both endpoints early.
     public static func color(for celsius: Double) -> ThermalColor {
-        let value = celsius.isFinite ? min(max(celsius, 45), 80) : 80
+        let value = celsius.isFinite ? min(max(celsius, 40), 85) : 85
         switch value {
-        case ..<62.5: return blend(green, yellow, fraction: (value - 45) / 17.5)
-        default: return blend(yellow, red, fraction: (value - 62.5) / 17.5)
+        case ..<55: return blend(blue, green, fraction: (value - 40) / 15)
+        case ..<70: return blend(green, yellow, fraction: (value - 55) / 15)
+        default: return blend(yellow, red, fraction: (value - 70) / 15)
         }
     }
 
@@ -42,6 +42,7 @@ public enum TemperaturePalette {
         return 12 + (value - 35) / 60 * 5
     }
 
+    private static let blue = rgb(0x0A, 0x84, 0xFF)
     private static let green = rgb(0x75, 0xE0, 0x6B)
     private static let yellow = rgb(0xFF, 0xD4, 0x52)
     private static let red = rgb(0xFF, 0x45, 0x3A)
