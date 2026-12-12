@@ -48,7 +48,7 @@ Quiet mode is unconditional: it always holds the hardware minimum and never reac
 | <img src="docs/menu-bar-icon.png" width="350" alt="Thermometer-only menu-bar mode"> | Keeps the menu bar compact while color and mercury level carry the thermal state. |
 | <img src="docs/fan-status.png" width="400" alt="Live fan RPM values"> | Reports the current speed of every detected fan. |
 
-The paired-wave animation sends a left mote followed by a right mote after 0.45 seconds, then repeats every 3.6 seconds. Color moves continuously from healthy green at 45 °C through yellow to danger red at 80 °C.
+The paired-wave animation sends a left mote followed by a right mote after 0.45 seconds, then repeats every 3.6 seconds. Color moves continuously from cool blue at 40 °C through healthy green at 55 °C and yellow at 70 °C to danger red at 85 °C.
 
 ## Stack at a glance
 
