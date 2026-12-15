@@ -125,7 +125,7 @@ xcrun stapler validate HotGoal-1.8.3.dmg
   --style compact
 ```
 
-An update check should log that the EdDSA signature is correct. Release builds check daily and install downloaded updates when Hot Goal quits. Development bundles keep automatic checks and installation disabled but retain the manual **Check for Updates…** command.
+An update check should log that the EdDSA signature is correct. Release builds check daily, install a downloaded update right away, and relaunch Hot Goal. Development bundles keep automatic checks and installation disabled but retain the manual **Check for Updates…** command.
 
 ## Local packaging check
 

@@ -4,7 +4,7 @@ import HotGoalCore
 import Sparkle
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpdaterDelegate {
     private enum DefaultsKey {
         static let displayMode = "displayMode"
         static let warmThreshold = "warmThreshold"
@@ -634,9 +634,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true,
-            updaterDelegate: nil,
+            updaterDelegate: self,
             userDriverDelegate: nil
         )
+    }
+
+    // Sparkle installs a silently downloaded update only when the app quits, and its installer
+    // exits without installing on the SIGTERM of a restart or logout. A menu-bar app rarely quits
+    // otherwise, so installing and relaunching right after the download is what applies updates.
+    nonisolated func updater(
+        _ updater: SPUUpdater,
+        willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+        immediateInstallHandler()
+        return true
     }
 
     @objc private func checkForUpdates() {
