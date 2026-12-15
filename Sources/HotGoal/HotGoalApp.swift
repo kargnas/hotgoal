@@ -22,7 +22,7 @@ enum HotGoalApp {
         if CommandLine.arguments.contains("--print-temperature") {
             do {
                 let reader = try SMCReader()
-                guard let temperature = reader.cpuAverageTemperature() else {
+                guard let temperature = reader.cpuTemperature()?.average else {
                     fputs("CPU temperature unavailable\n", stderr)
                     exit(1)
                 }

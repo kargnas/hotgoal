@@ -145,12 +145,31 @@ public enum TargetTemperatureController {
     }
 }
 
+public struct CPUTemperature: Equatable, Sendable {
+    public static let criticalAverageCelsius = 90.0
+    // With the fans at maximum, a 75-second all-core load peaked the die maximum at 100.2 °C on
+    // an M3 Max and 92.2 °C on an M4 Max, so 105 °C means the fans are not keeping up.
+    public static let criticalHotspotCelsius = 105.0
+
+    /// The value shown, logged, and held at the target.
+    public let average: Double
+    /// The hottest point on the CPU die, where the SMC reports one.
+    public let hotspot: Double?
+
+    public init(average: Double, hotspot: Double?) {
+        self.average = average
+        self.hotspot = hotspot
+    }
+
+    public var isCritical: Bool {
+        average >= Self.criticalAverageCelsius || (hotspot ?? -.infinity) >= Self.criticalHotspotCelsius
+    }
+}
+
 public struct CriticalTemperatureGate: Sendable {
-    public static let criticalCelsius = 90.0
-    // Apple Silicon SMC sensor averages show ±8-13 °C single-sample noise (dormant-core
-    // subset changes), so one instantaneous reading above 90 °C is not evidence of real
-    // overheating. Three consecutive one-second samples filter every observed glitch while
-    // delaying a genuine runaway response by at most two seconds.
+    // The die maximum follows whichever core is busiest and moves several degrees between
+    // one-second samples, so one critical reading is not evidence of real overheating. Three
+    // consecutive samples delay a genuine runaway response by at most two seconds.
     public static let requiredConsecutiveSamples = 3
     public static let maximumSampleGap: TimeInterval = 2
 
@@ -159,14 +178,14 @@ public struct CriticalTemperatureGate: Sendable {
 
     public init() {}
 
-    public mutating func register(_ celsius: Double, at time: TimeInterval) -> Bool {
+    public mutating func register(_ temperature: CPUTemperature, at time: TimeInterval) -> Bool {
         // A wake or stalled timer invalidates streak continuity the same way it invalidates
         // the rolling average, so stale critical counts must not combine with fresh ones.
         if let previousSampleTime, time - previousSampleTime > Self.maximumSampleGap {
             consecutiveCriticalSamples = 0
         }
         previousSampleTime = time
-        consecutiveCriticalSamples = celsius >= Self.criticalCelsius ? consecutiveCriticalSamples + 1 : 0
+        consecutiveCriticalSamples = temperature.isCritical ? consecutiveCriticalSamples + 1 : 0
         return consecutiveCriticalSamples >= Self.requiredConsecutiveSamples
     }
 }
@@ -201,7 +220,7 @@ public struct FanTargetStabilizer: Sendable {
     // Falling is not limited: a sudden drop in noise is welcome where a sudden rise is not, so
     // a lower target lands on the same tick the controller asks for it.
     public static let riseDecibelsPerSecond = 0.5
-    // The 90 °C override drives every fan to maximum at 3 dB per second, about ten seconds
+    // The safety override drives every fan to maximum at 3 dB per second, about ten seconds
     // from minimum, so even the safety response never jumps to full noise in one step.
     public static let criticalRiseDecibelsPerSecond = 3.0
     // Steps scale with the current speed, so a stopped fan ramps as if it already ran this fast.
@@ -220,7 +239,7 @@ public struct FanTargetStabilizer: Sendable {
         limit(requestedTargets, for: fans, at: time, riseDecibelsPerSecond: Self.riseDecibelsPerSecond)
     }
 
-    /// The 90 °C override: heads for every fan's maximum at the faster critical ramp.
+    /// The safety override: heads for every fan's maximum at the faster critical ramp.
     public mutating func rampToMaximum(for fans: [FanSnapshot], at time: TimeInterval) -> [Int] {
         limit(
             fans.map(\.maximumRPM),

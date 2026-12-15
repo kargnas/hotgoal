@@ -15,7 +15,8 @@ public struct TemperatureSmoother: Sendable {
             value = nil
             return nil
         }
-        // Sensor subsets change as cores wake, so ease display-only updates without delaying fan safety.
+        // The SMC die average can move several degrees between reads, so ease display-only updates
+        // without delaying fan safety.
         value = value.map { $0 + (sample - $0) * 0.1 } ?? sample
         return value
     }

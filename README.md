@@ -16,13 +16,15 @@ Native macOS menu-bar utility that automatically adjusts fan speed to maintain a
 
 Choose **Maintain Target Temperature** from the menu and select 40–85 °C in 5 °C steps. The privileged helper reads the CPU temperature every second and adjusts each fan's existing SMC target to bring the latest 10-sample average toward your selection. Switching between targets keeps the samples already collected, so a new target takes effect immediately.
 
+On Apple Silicon, the CPU temperature is the CPU die average that the SMC firmware computes (`TCMb`), and the hottest point on the die (`TCMz`, where the chip reports it) feeds the safety override. Both keys come from the firmware, so every M-series generation reads the same way without a per-chip sensor list. Intel Macs average the CPU core sensors. The menu bar, the temperature log, and the target all use the same CPU temperature.
+
 The feedback loop fades the fans in slowly and quiets them quickly:
 
 - Above the target, it requests 10 additional RPM per degree of error.
 - Below the target, it requests fewer RPM in proportion to the squared error: 10 RPM at 1 °C below, 40 RPM at 2 °C, and 250 RPM at 5 °C. Small steps near the target keep the fans from repeatedly dropping to minimum and spinning back up, and large steps after a load ends slow them down quickly.
 - A separate stabilizer limits how fast the fans get louder, measured in noise rather than raw RPM. Using the fan law (noise changes by about 50·log10 of the speed ratio), fans get louder by at most 0.5 dB per second, about a minute from minimum to maximum. A lower speed applies on the same one-second tick, so the fans go quiet as soon as the loop asks for it.
 - Inside a ±0.5 °C deadband, it holds the current target to avoid fan hunting.
-- At 90 °C on three consecutive one-second samples, it ramps every fan to the hardware maximum at 3 dB per second, about ten seconds from minimum. Single-sample sensor glitches do not trigger the override.
+- When the CPU temperature reaches 90 °C or the hottest point on the die reaches 105 °C on three consecutive one-second samples, it ramps every fan to the hardware maximum at 3 dB per second, about ten seconds from minimum. A single hot sample does not trigger the override.
 
 The signed privileged helper remains the source of truth and reapplies manual fan targets after sleep or an SMC reset. When temperature or fan readings fail for a moment, as they can while the Mac sleeps or wakes, the helper hands the fans to macOS and resumes your selection on its own once readings return. The first launch after an update restarts the helper so it runs the new build, and the approval carries over without a prompt. Quitting the app or losing the helper connection restores Apple automatic control. Hot Goal remembers your last selection and reapplies it automatically on the next launch; after choosing **System Default**, launches leave macOS in control.
 
@@ -38,7 +40,7 @@ Presets are available as secondary controls under **Preset Fan Modes**. Only one
 | Quiet | Hardware minimum | Immediately holds every fan at its hardware minimum. |
 | Ultra | Maximum | Runs every fan at 100%. |
 
-Quiet mode is unconditional: it always holds the hardware minimum and never reacts to temperature. The 90 °C safety override applies only to target-temperature control.
+Quiet mode is unconditional: it always holds the hardware minimum and never reacts to temperature. The safety override applies only to target-temperature control.
 
 ## Live temperature and fan status
 

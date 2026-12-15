@@ -102,13 +102,6 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssertEqual(tracker.step(now: 4, isSatisfied: false, settingsFrame: nil), .dismiss)
     }
 
-    func testM4DormantPerformanceCoreTemperatureIsRejected() {
-        XCTAssertFalse(SMCReader.isUsableCPUTemperature(40, key: "Tp01", rejectsDormantPcoreReadings: true))
-        XCTAssertTrue(SMCReader.isUsableCPUTemperature(40, key: "Te05", rejectsDormantPcoreReadings: true))
-        XCTAssertTrue(SMCReader.isUsableCPUTemperature(40, key: "Tp01", rejectsDormantPcoreReadings: false))
-        XCTAssertFalse(SMCReader.isUsableCPUTemperature(1.9, key: "Tp01", rejectsDormantPcoreReadings: true))
-    }
-
     func testTemperatureBandsAtThresholdBoundaries() {
         let thresholds = TemperatureThresholds(warm: 55, hot: 80)
 
@@ -205,26 +198,27 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssertNil(average.append(20, at: 20))
     }
 
-    func testCriticalTemperatureGateIgnoresSingleSampleSensorGlitches() {
+    func testCriticalTemperatureGateIgnoresSingleHotSamples() {
+        func hotspot(_ celsius: Double) -> CPUTemperature { CPUTemperature(average: 70, hotspot: celsius) }
         var gate = CriticalTemperatureGate()
-        // One glitched 90+ reading between normal readings must not trip the override.
-        XCTAssertFalse(gate.register(55, at: 0))
-        XCTAssertFalse(gate.register(93, at: 1))
-        XCTAssertFalse(gate.register(56, at: 2))
+        // One hot reading between normal readings must not trip the override.
+        XCTAssertFalse(gate.register(hotspot(85), at: 0))
+        XCTAssertFalse(gate.register(hotspot(108), at: 1))
+        XCTAssertFalse(gate.register(hotspot(86), at: 2))
 
         // Three consecutive readings are genuine overheating and must trip it.
-        XCTAssertFalse(gate.register(91, at: 3))
-        XCTAssertFalse(gate.register(92, at: 4))
-        XCTAssertTrue(gate.register(95, at: 5))
+        XCTAssertFalse(gate.register(hotspot(106), at: 3))
+        XCTAssertFalse(gate.register(hotspot(107), at: 4))
+        XCTAssertTrue(gate.register(hotspot(110), at: 5))
         // The gate stays latched while the temperature remains critical.
-        XCTAssertTrue(gate.register(94, at: 6))
-        XCTAssertFalse(gate.register(70, at: 7))
+        XCTAssertTrue(gate.register(hotspot(109), at: 6))
+        XCTAssertFalse(gate.register(hotspot(90), at: 7))
 
         // A wake gap breaks streak continuity: stale critical samples cannot combine.
         var wakeGate = CriticalTemperatureGate()
-        XCTAssertFalse(wakeGate.register(91, at: 0))
-        XCTAssertFalse(wakeGate.register(92, at: 1))
-        XCTAssertFalse(wakeGate.register(93, at: 10))
+        XCTAssertFalse(wakeGate.register(hotspot(106), at: 0))
+        XCTAssertFalse(wakeGate.register(hotspot(107), at: 1))
+        XCTAssertFalse(wakeGate.register(hotspot(108), at: 10))
     }
 
     func testFanTargetStabilizerFadesFansInAndQuietsThemAtOnce() {
@@ -250,7 +244,7 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssert((45...90).contains(fadeIn), "fade-in took \(fadeIn) s")
         // A lower request lands on the first tick, even from maximum straight to minimum.
         XCTAssertEqual(secondsToReach(1_350, from: 5_777), 1)
-        // The 90 °C override reaches maximum in about ten seconds, never in one step.
+        // The safety override reaches maximum in about ten seconds, never in one step.
         let override = secondsToReach(5_777, from: 1_350, critical: true)
         XCTAssert((5...15).contains(override), "override took \(override) s")
     }

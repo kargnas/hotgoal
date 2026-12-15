@@ -4,7 +4,7 @@ import Foundation
 /// The AppleSMC operations `FanService` drives. `SMCReader` is the real hardware; tests
 /// substitute a fake so the control loop runs without root or an AppleSMC connection.
 public protocol FanHardware: AnyObject {
-    func cpuAverageTemperature() -> Double?
+    func cpuTemperature() -> CPUTemperature?
     func fanSnapshots() throws -> [FanSnapshot]
     func setFanPercentage(_ percentage: Int) throws
     func setFanTargets(_ targets: [Int]) throws
@@ -104,24 +104,24 @@ public final class FanService: @unchecked Sendable {
             try hardware.setFanPercentage(100)
         case .noise(.quiet):
             // Quiet is an unconditional promise of silence: it never reads the temperature,
-            // so neither the 90 °C override nor a sensor failure can spin the fans up.
+            // so neither the safety override nor a sensor failure can spin the fans up.
             let fans = try hardware.fanSnapshots()
             guard !fans.isEmpty else { throw SMCReader.ReaderError.invalidFan }
             try hardware.setFanTargets(fans.map(\.minimumRPM))
         case let .targetTemperature(target):
-            guard let temperature = hardware.cpuAverageTemperature(), temperature.isFinite else {
+            guard let temperature = hardware.cpuTemperature(), temperature.average.isFinite else {
                 throw SMCReader.ReaderError.temperatureUnavailable
             }
             let now = ProcessInfo.processInfo.systemUptime
             let fans = try hardware.fanSnapshots()
             guard !fans.isEmpty else { throw SMCReader.ReaderError.invalidFan }
             if criticalGate.register(temperature, at: now) {
-                // At the 90 °C safety point every fan heads for maximum on the critical ramp,
+                // At the safety point every fan heads for maximum on the critical ramp,
                 // which is six times faster than the everyday rise.
                 try hardware.setFanTargets(stabilizer.rampToMaximum(for: fans, at: now))
                 return
             }
-            guard let controlTemperature = temperatureAverage.append(temperature, at: now) else { return }
+            guard let controlTemperature = temperatureAverage.append(temperature.average, at: now) else { return }
             let requestedTargets = TargetTemperatureController.targets(
                 celsius: controlTemperature,
                 target: target,
