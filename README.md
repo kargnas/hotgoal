@@ -90,7 +90,7 @@ If it reports `not registered` or `not found`, request registration directly:
 
 ## Automatic updates
 
-Release builds check for updates once per day through Sparkle. A downloaded update is verified with Hot Goal's EdDSA key and installed when the app quits. Choose **Check for Updates…** in the status menu to run a manual check at any time.
+Release builds check for updates once per day through Sparkle. A downloaded update is verified with Hot Goal's EdDSA key and installed right away, and Hot Goal relaunches itself. macOS drives the fans for about 20 seconds while Hot Goal relaunches and restarts its helper, then your selection resumes. Choose **Check for Updates…** in the status menu to run a manual check at any time.
 
 Development bundles keep automatic checks and installation disabled so a local build is never replaced by a release build. Manual checks remain available in bundled development builds.
 
