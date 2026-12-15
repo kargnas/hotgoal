@@ -242,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     @objc private func refresh() {
-        temperature = reader?.cpuAverageTemperature()
+        temperature = reader?.cpuTemperature()?.average
         displayTemperature = temperatureSmoother.update(temperature)
         updateStatusItem()
         refreshFans()

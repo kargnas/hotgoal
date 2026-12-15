@@ -99,29 +99,11 @@ public final class SMCReader {
         "TC0D", "TC0E", "TC0F", "TC0H", "TC0P", "TCAD",
         "TC0C", "TC1C", "TC2C", "TC3C", "TC4C", "TC5C", "TC6C", "TC7C",
     ]
-    private static let m1Keys = [
-        "Tp09", "Tp0T", "Tp01", "Tp05", "Tp0D", "Tp0H", "Tp0L", "Tp0P", "Tp0X", "Tp0b",
-    ]
-    private static let m2Keys = [
-        "Tp1h", "Tp1t", "Tp1p", "Tp1l", "Tp01", "Tp05", "Tp09", "Tp0D", "Tp0X", "Tp0b", "Tp0f", "Tp0j",
-    ]
-    private static let m3Keys = [
-        "Te05", "Te0L", "Te0P", "Te0S",
-        "Tf04", "Tf09", "Tf0A", "Tf0B", "Tf0D", "Tf0E", "Tf44", "Tf49", "Tf4A", "Tf4B", "Tf4D", "Tf4E",
-    ]
-    private static let m4Keys = [
-        "Te05", "Te0S", "Te09", "Te0H",
-        "Tp01", "Tp05", "Tp09", "Tp0D", "Tp0V", "Tp0Y", "Tp0b", "Tp0e",
-    ]
-    private static let m5Keys = [
-        "Tp00", "Tp04", "Tp08", "Tp0C", "Tp0G", "Tp0K",
-        "Tp0O", "Tp0R", "Tp0U", "Tp0X", "Tp0a", "Tp0d", "Tp0g", "Tp0j", "Tp0m", "Tp0p", "Tp0u", "Tp0y",
-    ]
+    private static let cpuDieAverageKey = "TCMb"
+    private static let cpuDieMaximumKey = "TCMz"
 
     private var connection: io_connect_t = 0
-    private let cpuKeys: [String]
     private let isAppleSilicon: Bool
-    private let rejectsDormantPcoreReadings: Bool
     private var usesLowercaseFanModeKey: Bool?
 
     public init() throws {
@@ -141,36 +123,27 @@ public final class SMCReader {
         IOObjectRelease(device)
         guard result == kIOReturnSuccess else { throw ReaderError.kernel(result) }
 
-        let brand = Self.cpuBrand()
-        cpuKeys = Self.temperatureKeys(for: brand)
-        isAppleSilicon = brand.hasPrefix("Apple ")
-        rejectsDormantPcoreReadings = brand.contains(" M4")
+        isAppleSilicon = Self.cpuBrand().hasPrefix("Apple ")
     }
 
     deinit {
         if connection != 0 { IOServiceClose(connection) }
     }
 
-    public func cpuAverageTemperature() -> Double? {
-        let values = cpuKeys.compactMap { key -> Double? in
-            guard let value = try? numericValue(for: key),
-                  Self.isUsableCPUTemperature(
-                      value,
-                      key: key,
-                      rejectsDormantPcoreReadings: rejectsDormantPcoreReadings
-                  ) else { return nil }
-            return value
+    public func cpuTemperature() -> CPUTemperature? {
+        if isAppleSilicon {
+            guard let average = temperature(for: Self.cpuDieAverageKey) else { return nil }
+            // M5 and later SMC firmware has no die maximum key.
+            return CPUTemperature(average: average, hotspot: temperature(for: Self.cpuDieMaximumKey))
         }
-        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        let readings = Self.intelKeys.compactMap(temperature(for:))
+        guard !readings.isEmpty else { return nil }
+        return CPUTemperature(average: readings.reduce(0, +) / Double(readings.count), hotspot: nil)
     }
 
-    static func isUsableCPUTemperature(
-        _ value: Double,
-        key: String,
-        rejectsDormantPcoreReadings: Bool
-    ) -> Bool {
-        (5...115).contains(value) &&
-            !(rejectsDormantPcoreReadings && key.hasPrefix("Tp") && value == 40)
+    private func temperature(for key: String) -> Double? {
+        guard let value = try? numericValue(for: key), (5...130).contains(value) else { return nil }
+        return value
     }
 
     public func fanSnapshots() throws -> [FanSnapshot] {
@@ -450,18 +423,6 @@ public final class SMCReader {
             b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23],
             b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]
         )
-    }
-
-    private static func temperatureKeys(for brand: String) -> [String] {
-        let chip = brand.split(separator: " ").first { $0.first == "M" }.map(String.init)
-        switch chip {
-        case "M1": return m1Keys
-        case "M2": return m2Keys
-        case "M3": return m3Keys
-        case "M4": return m4Keys
-        case "M5": return m5Keys
-        default: return intelKeys
-        }
     }
 
     private static func cpuBrand() -> String {
