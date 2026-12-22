@@ -1,6 +1,6 @@
 # Hot Goal for Mac
 
-Native macOS menu-bar utility that automatically adjusts fan speed to maintain a temperature you choose.
+Native macOS menu-bar utility that automatically adjusts fan speed to hold your Mac's case at a temperature you choose.
 
 [**Download the latest direct release →**](https://github.com/kargnas/hotgoal/releases/latest)
 
@@ -14,17 +14,19 @@ Native macOS menu-bar utility that automatically adjusts fan speed to maintain a
 
 ## Maintain a target temperature
 
-Choose **Maintain Target Temperature** from the menu and select 40–85 °C in 5 °C steps. The privileged helper reads the CPU temperature every second and adjusts each fan's existing SMC target to bring the latest 10-sample average toward your selection. Switching between targets keeps the samples already collected, so a new target takes effect immediately.
+Choose **Maintain Target Temperature** from the menu and select 36–42 °C in 2 °C steps. The target is the temperature of the Mac's case, not of the CPU. The privileged helper reads the case temperature every second and sets each fan's speed to keep the case within 1.5 °C of your selection. A new target takes effect immediately.
 
-On Apple Silicon, the CPU temperature is the CPU die average that the SMC firmware computes (`TCMb`), and the hottest point on the die (`TCMz`, where the chip reports it) feeds the safety override. Both keys come from the firmware, so every M-series generation reads the same way without a per-chip sensor list. Intel Macs average the CPU core sensors. The menu bar, the temperature log, and the target all use the same CPU temperature.
+### Why the case temperature
 
-The feedback loop fades the fans in slowly and quiets them quickly:
+A warm case is what slows a MacBook Pro down under a long load. On an M4 Max, the SMC firmware starts to cut chip power when a zone of the case passes 46.5 °C, and it keeps cutting until that zone is back at 45 °C. The performance cores then ran at 1.8 GHz instead of 3.9 GHz, although the CPU itself was only at 75 °C. The firmware of every MacBook Pro checked, from the M1 Max to the M5 Max, holds the case at the same 45 °C. Every target, and Quiet mode, therefore brings the fans to full speed by 45 °C.
 
-- Above the target, it requests 10 additional RPM per degree of error.
-- Below the target, it requests fewer RPM in proportion to the squared error: 10 RPM at 1 °C below, 40 RPM at 2 °C, and 250 RPM at 5 °C. Small steps near the target keep the fans from repeatedly dropping to minimum and spinning back up, and large steps after a load ends slow them down quickly.
+The case temperature is the hottest zone that the SMC firmware estimates (`TVS0` to `TVS4`, as many as the model has). The keys come from the firmware, so every M-series generation and Intel Macs with a T2 chip read the same way. The menu bar, the temperature log, and the target all use this case temperature.
+
+### How the fans follow the target
+
+- The fans run at minimum speed until the case is 1.5 °C below the target. From there every degree makes them louder by the same number of decibels, and they reach maximum speed 1.5 °C above the target.
+- The CPU heats up in seconds and the case in minutes, so a CPU guard covers the time in between. When the 10-second average of the CPU die temperature passes 90 °C, the fans speed up in the same way and reach maximum at 100 °C, even if the case is still cool.
 - A separate stabilizer limits how fast the fans get louder, measured in noise rather than raw RPM. Using the fan law (noise changes by about 50·log10 of the speed ratio), fans get louder by at most 0.5 dB per second, about a minute from minimum to maximum. A lower speed applies on the same one-second tick, so the fans go quiet as soon as the loop asks for it.
-- Inside a ±0.5 °C deadband, it holds the current target to avoid fan hunting.
-- When the CPU temperature reaches 90 °C or the hottest point on the die reaches 105 °C on three consecutive one-second samples, it ramps every fan to the hardware maximum at 3 dB per second, about ten seconds from minimum. A single hot sample does not trigger the override.
 
 The signed privileged helper remains the source of truth and reapplies manual fan targets after sleep or an SMC reset. When temperature or fan readings fail for a moment, as they can while the Mac sleeps or wakes, the helper hands the fans to macOS and resumes your selection on its own once readings return. The first launch after an update restarts the helper so it runs the new build, and the approval carries over without a prompt. Quitting the app or losing the helper connection restores Apple automatic control. Hot Goal remembers your last selection and reapplies it automatically on the next launch; after choosing **System Default**, launches leave macOS in control.
 
@@ -37,20 +39,20 @@ Presets are available as secondary controls under **Preset Fan Modes**. Only one
 | Mode | Minimum | Behavior |
 |---|---:|---|
 | System Default | Apple automatic | Returns every fan to macOS control. |
-| Quiet | Hardware minimum | Immediately holds every fan at its hardware minimum. |
+| Quiet | Hardware minimum | Holds every fan at its hardware minimum until the case reaches 42 °C, then uses only the speed that keeps the case below 45 °C. |
 | Ultra | Maximum | Runs every fan at 100%. |
 
-Quiet mode is unconditional: it always holds the hardware minimum and never reacts to temperature. The safety override applies only to target-temperature control.
+Quiet is the same control with a target of 43.5 °C, the warmest target that still keeps the CPU at full speed. The CPU guard applies to Quiet too.
 
 ## Live temperature and fan status
 
 | Screen | What it does |
 |---|---|
-| <img src="docs/menu-bar-combined.png" width="254" alt="Thermometer and smoothed CPU temperature in the macOS menu bar"> | Shows the animated thermometer and a smoothed CPU temperature together. Raw samples remain available in the temperature log. |
+| <img src="docs/menu-bar-combined.png" width="254" alt="Thermometer and case temperature in the macOS menu bar"> | Shows the animated thermometer and the case temperature together. |
 | <img src="docs/menu-bar-icon.png" width="350" alt="Thermometer-only menu-bar mode"> | Keeps the menu bar compact while color and mercury level carry the thermal state. |
 | <img src="docs/fan-status.png" width="400" alt="Live fan RPM values"> | Reports the current speed of every detected fan. |
 
-The paired-wave animation sends a left mote followed by a right mote after 0.45 seconds, then repeats every 3.6 seconds. Color moves continuously from cool blue at 40 °C through healthy green at 55 °C and yellow at 70 °C to danger red at 85 °C.
+The paired-wave animation sends a left mote followed by a right mote after 0.45 seconds, then repeats every 3.6 seconds. Color moves continuously from cool blue at 30 °C through healthy green at 35 °C and yellow at 40 °C to danger red at 45 °C.
 
 ## Stack at a glance
 
@@ -72,7 +74,7 @@ Download the latest signed DMG from [GitHub Releases](https://github.com/kargnas
 2. Quit other fan-control applications.
 3. Choose **Maintain Target Temperature → Enable Fan Control…**.
 4. Approve **Hot Goal.app** in **System Settings → General → Login Items & Extensions**. Hot Goal opens that pane for you and floats a chip under the window showing which switch to turn on; the chip disappears on its own once the approval lands.
-5. Hot Goal starts holding 60 °C as soon as the approval lands and confirms it in the same chip. Pick a different target under **Maintain Target Temperature** at any time.
+5. Hot Goal starts holding the case at 42 °C as soon as the approval lands and confirms it in the same chip. Pick a different target under **Maintain Target Temperature** at any time.
 
 ### If target temperatures do not take effect
 
@@ -123,7 +125,7 @@ A local build requires a Developer ID Application or Apple Development signing i
 
 ```text
 $ swift test
-Executed 28 tests, with 0 failures
+Executed 30 tests, with 0 failures
 ```
 
 Licensed under [GPL-3.0-only](LICENSE). MIT notices for Stats, smctl, and MacFanControl remain in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

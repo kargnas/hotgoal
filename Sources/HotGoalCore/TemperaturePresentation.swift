@@ -5,23 +5,6 @@ public enum DisplayMode: String {
     case number
 }
 
-public struct TemperatureSmoother: Sendable {
-    private var value: Double?
-
-    public init() {}
-
-    public mutating func update(_ sample: Double?) -> Double? {
-        guard let sample, sample.isFinite else {
-            value = nil
-            return nil
-        }
-        // The SMC die average can move several degrees between reads, so ease display-only updates
-        // without delaying fan safety.
-        value = value.map { $0 + (sample - $0) * 0.1 } ?? sample
-        return value
-    }
-}
-
 public struct ThermalColor: Equatable, Sendable {
     public let red: Double
     public let green: Double
@@ -30,17 +13,17 @@ public struct ThermalColor: Equatable, Sendable {
 
 public enum TemperaturePalette {
     public static func color(for celsius: Double) -> ThermalColor {
-        let value = celsius.isFinite ? min(max(celsius, 40), 85) : 85
+        let value = celsius.isFinite ? min(max(celsius, 30), 45) : 45
         switch value {
-        case ..<55: return blend(blue, green, fraction: (value - 40) / 15)
-        case ..<70: return blend(green, yellow, fraction: (value - 55) / 15)
-        default: return blend(yellow, red, fraction: (value - 70) / 15)
+        case ..<35: return blend(blue, green, fraction: (value - 30) / 5)
+        case ..<40: return blend(green, yellow, fraction: (value - 35) / 5)
+        default: return blend(yellow, red, fraction: (value - 40) / 5)
         }
     }
 
     public static func mercuryTop(for celsius: Double) -> Double {
-        let value = celsius.isFinite ? min(max(celsius, 35), 95) : 95
-        return 12 + (value - 35) / 60 * 5
+        let value = celsius.isFinite ? min(max(celsius, 25), 50) : 50
+        return 12 + (value - 25) / 25 * 5
     }
 
     private static let blue = rgb(0x0A, 0x84, 0xFF)
@@ -66,10 +49,10 @@ public enum TemperaturePalette {
 }
 
 public struct TemperatureThresholds: Equatable {
-    public static let defaultWarm = 55.0
-    public static let defaultHot = 80.0
-    public static let warmChoices = [50.0, 55.0, 60.0, 65.0]
-    public static let hotChoices = [70.0, 75.0, 80.0, 85.0]
+    public static let defaultWarm = 36.0
+    public static let defaultHot = 44.0
+    public static let warmChoices = [34.0, 36.0, 38.0, 40.0]
+    public static let hotChoices = [42.0, 43.0, 44.0, 45.0]
 
     public let warm: Double
     public let hot: Double

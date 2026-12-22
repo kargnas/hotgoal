@@ -4,7 +4,8 @@ import Foundation
 /// The AppleSMC operations `FanService` drives. `SMCReader` is the real hardware; tests
 /// substitute a fake so the control loop runs without root or an AppleSMC connection.
 public protocol FanHardware: AnyObject {
-    func cpuTemperature() -> CPUTemperature?
+    func caseTemperature() -> Double?
+    func cpuTemperature() -> Double?
     func fanSnapshots() throws -> [FanSnapshot]
     func setFanPercentage(_ percentage: Int) throws
     func setFanTargets(_ targets: [Int]) throws
@@ -24,8 +25,7 @@ public final class FanService: @unchecked Sendable {
     private let timerQueue = DispatchQueue(label: "as.kargn.hotgoal.helper.temperature-control")
     private var controlTimer: DispatchSourceTimer?
     private var activeControl: FanControl?
-    private var temperatureAverage = TemperatureAverage()
-    private var criticalGate = CriticalTemperatureGate()
+    private var cpuAverage = TemperatureAverage()
     private var stabilizer = FanTargetStabilizer()
 
     public init(hardware: FanHardware) {
@@ -56,10 +56,7 @@ public final class FanService: @unchecked Sendable {
         activeControl = nil
         cancelControlTimerLocked()
         // Only the slew history starts over, because it holds targets the previous control wrote.
-        // Temperature samples do not depend on the control and stay, so a full ten-sample average
-        // lets a new target act on this very call. After a control that went more than two seconds
-        // without reading the temperature, TemperatureAverage and CriticalTemperatureGate drop the
-        // old samples on their own.
+        // CPU samples do not depend on the control and stay.
         stabilizer = FanTargetStabilizer()
 
         do {
@@ -103,32 +100,26 @@ public final class FanService: @unchecked Sendable {
         case .noise(.ultra):
             try hardware.setFanPercentage(100)
         case .noise(.quiet):
-            // Quiet is an unconditional promise of silence: it never reads the temperature,
-            // so neither the safety override nor a sensor failure can spin the fans up.
-            let fans = try hardware.fanSnapshots()
-            guard !fans.isEmpty else { throw SMCReader.ReaderError.invalidFan }
-            try hardware.setFanTargets(fans.map(\.minimumRPM))
+            try holdCaseLocked(at: TargetTemperatureController.quietTarget)
         case let .targetTemperature(target):
-            guard let temperature = hardware.cpuTemperature(), temperature.average.isFinite else {
-                throw SMCReader.ReaderError.temperatureUnavailable
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            let fans = try hardware.fanSnapshots()
-            guard !fans.isEmpty else { throw SMCReader.ReaderError.invalidFan }
-            if criticalGate.register(temperature, at: now) {
-                // At the safety point every fan heads for maximum on the critical ramp,
-                // which is six times faster than the everyday rise.
-                try hardware.setFanTargets(stabilizer.rampToMaximum(for: fans, at: now))
-                return
-            }
-            guard let controlTemperature = temperatureAverage.append(temperature.average, at: now) else { return }
-            let requestedTargets = TargetTemperatureController.targets(
-                celsius: controlTemperature,
-                target: target,
-                fans: fans
-            )
-            try hardware.setFanTargets(stabilizer.limitTargets(requestedTargets, for: fans, at: now))
+            try holdCaseLocked(at: target)
         }
+    }
+
+    private func holdCaseLocked(at target: Double) throws {
+        guard let caseTemperature = hardware.caseTemperature(), let cpuTemperature = hardware.cpuTemperature() else {
+            throw SMCReader.ReaderError.temperatureUnavailable
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let fans = try hardware.fanSnapshots()
+        guard !fans.isEmpty else { throw SMCReader.ReaderError.invalidFan }
+        let requestedTargets = TargetTemperatureController.targets(
+            caseCelsius: caseTemperature,
+            target: target,
+            cpuAverage: cpuAverage.append(cpuTemperature, at: now),
+            fans: fans
+        )
+        try hardware.setFanTargets(stabilizer.limitTargets(requestedTargets, for: fans, at: now))
     }
 
     private func startControlTimerLocked() {
@@ -156,8 +147,7 @@ public final class FanService: @unchecked Sendable {
     /// Samples and slew history from before a restore or a failed tick describe a fan state
     /// that no longer holds; carrying them over would mix stale readings into the next decision.
     private func resetControlStateLocked() {
-        temperatureAverage = TemperatureAverage()
-        criticalGate = CriticalTemperatureGate()
+        cpuAverage = TemperatureAverage()
         stabilizer = FanTargetStabilizer()
     }
 

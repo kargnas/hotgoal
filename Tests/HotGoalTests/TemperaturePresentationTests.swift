@@ -2,15 +2,6 @@ import XCTest
 @testable import HotGoalCore
 
 final class TemperaturePresentationTests: XCTestCase {
-    func testTemperatureSmootherDampsSpikesAndResetsAfterUnavailableReading() {
-        var smoother = TemperatureSmoother()
-
-        XCTAssertEqual(smoother.update(72)!, 72, accuracy: 0.001)
-        XCTAssertEqual(smoother.update(82)!, 73, accuracy: 0.001)
-        XCTAssertNil(smoother.update(nil))
-        XCTAssertEqual(smoother.update(80)!, 80, accuracy: 0.001)
-    }
-
     func testFirstRunTargetAppliesOnceOnTheApprovalEdge() {
         // A launch that already has an approved helper is not a fresh approval.
         XCTAssertFalse(FirstRunTarget.approvalJustLanded(previous: nil, isEnabled: true))
@@ -103,19 +94,19 @@ final class TemperaturePresentationTests: XCTestCase {
     }
 
     func testTemperatureBandsAtThresholdBoundaries() {
-        let thresholds = TemperatureThresholds(warm: 55, hot: 80)
+        let thresholds = TemperatureThresholds(warm: 38, hot: 43)
 
-        XCTAssertEqual(TemperatureBand.classify(54.9, thresholds: thresholds), .cool)
-        XCTAssertEqual(TemperatureBand.classify(55, thresholds: thresholds), .warm)
-        XCTAssertEqual(TemperatureBand.classify(79.9, thresholds: thresholds), .warm)
-        XCTAssertEqual(TemperatureBand.classify(80, thresholds: thresholds), .hot)
+        XCTAssertEqual(TemperatureBand.classify(37.9, thresholds: thresholds), .cool)
+        XCTAssertEqual(TemperatureBand.classify(38, thresholds: thresholds), .warm)
+        XCTAssertEqual(TemperatureBand.classify(42.9, thresholds: thresholds), .warm)
+        XCTAssertEqual(TemperatureBand.classify(43, thresholds: thresholds), .hot)
     }
 
     func testTemperaturePaletteInterpolatesAndClamps() {
-        let cool = TemperaturePalette.color(for: 40)
-        let healthy = TemperaturePalette.color(for: 55)
-        let warm = TemperaturePalette.color(for: 70)
-        let dangerous = TemperaturePalette.color(for: 85)
+        let cool = TemperaturePalette.color(for: 30)
+        let healthy = TemperaturePalette.color(for: 35)
+        let warm = TemperaturePalette.color(for: 40)
+        let dangerous = TemperaturePalette.color(for: 45)
 
         XCTAssertEqual(TemperaturePalette.color(for: 0), cool)
         XCTAssertEqual(TemperaturePalette.color(for: 100), dangerous)
@@ -124,8 +115,8 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssertEqual(healthy.green, Double(0xE0) / 255, accuracy: 0.001)
         XCTAssertEqual(warm.red, 1, accuracy: 0.001)
         XCTAssertEqual(dangerous.green, Double(0x45) / 255, accuracy: 0.001)
-        XCTAssertEqual(TemperaturePalette.mercuryTop(for: 35), 12, accuracy: 0.001)
-        XCTAssertEqual(TemperaturePalette.mercuryTop(for: 95), 17, accuracy: 0.001)
+        XCTAssertEqual(TemperaturePalette.mercuryTop(for: 25), 12, accuracy: 0.001)
+        XCTAssertEqual(TemperaturePalette.mercuryTop(for: 50), 17, accuracy: 0.001)
     }
 
     func testThermalMotesConfigurationByTemperatureBand() {
@@ -146,11 +137,10 @@ final class TemperaturePresentationTests: XCTestCase {
     func testFanControlsAreMutuallyExclusiveAndManualControlsRepeat() {
         XCTAssertEqual(NoiseMode.allCases, [.systemDefault, .quiet, .ultra])
         XCTAssertEqual(NoiseMode.systemDefault.title, "System Default")
-        XCTAssertEqual(FanControl.targetTemperatureChoices, [40, 45, 50, 55, 60, 65, 70, 75, 80, 85])
         XCTAssertFalse(FanControl.noise(.systemDefault).requiresContinuousControl)
         XCTAssertTrue(FanControl.noise(.quiet).requiresContinuousControl)
         XCTAssertTrue(FanControl.noise(.ultra).requiresContinuousControl)
-        XCTAssertTrue(FanControl.targetTemperature(70).requiresContinuousControl)
+        XCTAssertTrue(FanControl.targetTemperature(40).requiresContinuousControl)
     }
 
     func testTargetTemperatureIsThePrimaryFanControlMenuSection() {
@@ -163,30 +153,69 @@ final class TemperaturePresentationTests: XCTestCase {
     }
 
     func testInvalidPersistedThresholdsFallBackToDefaults() {
-        XCTAssertEqual(
-            TemperatureThresholds(warm: 999, hot: -1),
-            TemperatureThresholds(warm: 55, hot: 80)
-        )
-        XCTAssertEqual(
-            TemperatureThresholds(warm: 55, hot: 90),
-            TemperatureThresholds(warm: 55, hot: 80)
-        )
+        let restored = TemperatureThresholds(warm: 999, hot: -1)
+        XCTAssertEqual(restored.warm, TemperatureThresholds.defaultWarm)
+        XCTAssertEqual(restored.hot, TemperatureThresholds.defaultHot)
+
+        let partlyValid = TemperatureThresholds(warm: 38, hot: 90)
+        XCTAssertEqual(partlyValid.warm, 38)
+        XCTAssertEqual(partlyValid.hot, TemperatureThresholds.defaultHot)
     }
 
-    func testTargetTemperatureControllerConvergesAndKeepsSafetyMaximum() {
-        func snapshot(target: Int) -> FanSnapshot {
-            FanSnapshot(index: 0, currentRPM: target, minimumRPM: 1_500, maximumRPM: 6_000, targetRPM: target, mode: 1)
+    private let m4MaxFan = FanSnapshot(
+        index: 0, currentRPM: 1_350, minimumRPM: 1_350, maximumRPM: 5_777, targetRPM: 1_350, mode: 1
+    )
+
+    func testEveryTargetReachesFullSpeedBeforeTheFirmwareSlowsTheCPU() {
+        for target in FanControl.targetTemperatureChoices + [TargetTemperatureController.quietTarget] {
+            func rpm(at caseCelsius: Double) -> Int {
+                TargetTemperatureController.targets(
+                    caseCelsius: caseCelsius, target: target, cpuAverage: 70, fans: [m4MaxFan]
+                )[0]
+            }
+            XCTAssertEqual(rpm(at: target - 2), 1_350, "target \(target)")
+            XCTAssert((1_351..<5_777).contains(rpm(at: target)), "target \(target)")
+            XCTAssertEqual(rpm(at: TargetTemperatureController.caseLimit), 5_777, "target \(target)")
         }
-        let fan = snapshot(target: 1_500)
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 80, target: 70, fans: [fan]), [1_600])
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 80, target: 70, fans: [snapshot(target: 2_000)]), [2_100])
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 70.4, target: 70, fans: [fan]), [1_500])
-        // Just below the target the fans settle slowly; well below it, as after a load ends,
-        // they shed speed much faster than heating adds it.
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 69, target: 70, fans: [snapshot(target: 3_000)]), [2_990])
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 65, target: 70, fans: [snapshot(target: 3_000)]), [2_750])
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 75, target: 70, fans: [snapshot(target: 3_000)]), [3_050])
-        XCTAssertEqual(TargetTemperatureController.targets(celsius: 90, target: 70, fans: [fan]), [6_000])
+    }
+
+    func testEveryFanCoversItsWholeHardwareRange() {
+        let fans = [(500, 2_500), (1_000, 4_900), (2_317, 7_826)].enumerated().map { index, range in
+            FanSnapshot(
+                index: index, currentRPM: range.0, minimumRPM: range.0, maximumRPM: range.1,
+                targetRPM: range.0, mode: 1
+            )
+        }
+        func targets(at caseCelsius: Double) -> [Int] {
+            TargetTemperatureController.targets(caseCelsius: caseCelsius, target: 42, cpuAverage: nil, fans: fans)
+        }
+        XCTAssertEqual(targets(at: 40), fans.map(\.minimumRPM))
+        XCTAssertEqual(targets(at: 44), fans.map(\.maximumRPM))
+    }
+
+    func testFansSpeedUpMoreGentlyNearMinimumSpeed() {
+        func rpm(at caseCelsius: Double) -> Int {
+            TargetTemperatureController.targets(
+                caseCelsius: caseCelsius, target: 42, cpuAverage: nil, fans: [m4MaxFan]
+            )[0]
+        }
+        let firstDegree = rpm(at: 41.5) - rpm(at: 40.5)
+        let lastDegree = rpm(at: 43.5) - rpm(at: 42.5)
+        XCTAssertLessThan(firstDegree * 2, lastDegree)
+    }
+
+    func testHotCPURaisesTheFansWhileTheCaseIsStillCool() {
+        func rpm(caseCelsius: Double, cpu: Double?) -> Int {
+            TargetTemperatureController.targets(
+                caseCelsius: caseCelsius, target: 42, cpuAverage: cpu, fans: [m4MaxFan]
+            )[0]
+        }
+        XCTAssertEqual(rpm(caseCelsius: 35, cpu: 85), 1_350)
+        XCTAssert((1_351..<5_777).contains(rpm(caseCelsius: 35, cpu: 95)))
+        XCTAssertEqual(rpm(caseCelsius: 35, cpu: 100), 5_777)
+        // The hotter of the two decides, so an idle CPU never holds back a warm case.
+        XCTAssertEqual(rpm(caseCelsius: 45, cpu: 40), 5_777)
+        XCTAssertEqual(rpm(caseCelsius: 45, cpu: nil), 5_777)
     }
 
     func testTemperatureAverageNeedsTenConsecutiveOneSecondSamples() {
@@ -198,44 +227,19 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssertNil(average.append(20, at: 20))
     }
 
-    func testCriticalTemperatureGateIgnoresSingleHotSamples() {
-        func hotspot(_ celsius: Double) -> CPUTemperature { CPUTemperature(average: 70, hotspot: celsius) }
-        var gate = CriticalTemperatureGate()
-        // One hot reading between normal readings must not trip the override.
-        XCTAssertFalse(gate.register(hotspot(85), at: 0))
-        XCTAssertFalse(gate.register(hotspot(108), at: 1))
-        XCTAssertFalse(gate.register(hotspot(86), at: 2))
-
-        // Three consecutive readings are genuine overheating and must trip it.
-        XCTAssertFalse(gate.register(hotspot(106), at: 3))
-        XCTAssertFalse(gate.register(hotspot(107), at: 4))
-        XCTAssertTrue(gate.register(hotspot(110), at: 5))
-        // The gate stays latched while the temperature remains critical.
-        XCTAssertTrue(gate.register(hotspot(109), at: 6))
-        XCTAssertFalse(gate.register(hotspot(90), at: 7))
-
-        // A wake gap breaks streak continuity: stale critical samples cannot combine.
-        var wakeGate = CriticalTemperatureGate()
-        XCTAssertFalse(wakeGate.register(hotspot(106), at: 0))
-        XCTAssertFalse(wakeGate.register(hotspot(107), at: 1))
-        XCTAssertFalse(wakeGate.register(hotspot(108), at: 10))
-    }
-
     func testFanTargetStabilizerFadesFansInAndQuietsThemAtOnce() {
         // M4 Max MacBook Pro fan range.
         func fan(at rpm: Int) -> FanSnapshot {
             FanSnapshot(index: 0, currentRPM: rpm, minimumRPM: 1_350, maximumRPM: 5_777, targetRPM: rpm, mode: 1)
         }
         // Counts one-second control ticks until the limited target reaches the request.
-        func secondsToReach(_ request: Int, from start: Int, critical: Bool = false) -> Int {
+        func secondsToReach(_ request: Int, from start: Int) -> Int {
             var stabilizer = FanTargetStabilizer()
             var target = start
             var seconds = 0
             while target != request, seconds < 600 {
                 seconds += 1
-                target = critical
-                    ? stabilizer.rampToMaximum(for: [fan(at: start)], at: Double(seconds))[0]
-                    : stabilizer.limitTargets([request], for: [fan(at: start)], at: Double(seconds))[0]
+                target = stabilizer.limitTargets([request], for: [fan(at: start)], at: Double(seconds))[0]
             }
             return seconds
         }
@@ -244,9 +248,6 @@ final class TemperaturePresentationTests: XCTestCase {
         XCTAssert((45...90).contains(fadeIn), "fade-in took \(fadeIn) s")
         // A lower request lands on the first tick, even from maximum straight to minimum.
         XCTAssertEqual(secondsToReach(1_350, from: 5_777), 1)
-        // The safety override reaches maximum in about ten seconds, never in one step.
-        let override = secondsToReach(5_777, from: 1_350, critical: true)
-        XCTAssert((5...15).contains(override), "override took \(override) s")
     }
 
     func testFanTargetStabilizerNeverJumpsAfterGapsOrFromAStoppedFan() {
@@ -265,7 +266,7 @@ final class TemperaturePresentationTests: XCTestCase {
         // Speed-proportional steps must still move a fan that reports 0 RPM.
         let stopped = FanSnapshot(index: 0, currentRPM: 0, minimumRPM: 0, maximumRPM: 5_777, targetRPM: 0, mode: 1)
         var stabilizer = FanTargetStabilizer()
-        XCTAssertGreaterThan(stabilizer.rampToMaximum(for: [stopped], at: 0)[0], 0)
+        XCTAssertGreaterThan(stabilizer.limitTargets([5_777], for: [stopped], at: 0)[0], 0)
     }
 
     func testFanSnapshotValidationRejectsUnsafeRanges() {
@@ -300,8 +301,8 @@ final class TemperaturePresentationTests: XCTestCase {
             )
         )
         XCTAssertEqual(
-            try FanControlCodec.decodeControl(FanControlCodec.encode(.targetTemperature(70))),
-            .targetTemperature(70)
+            try FanControlCodec.decodeControl(FanControlCodec.encode(.targetTemperature(40))),
+            .targetTemperature(40)
         )
         XCTAssertThrowsError(
             try FanControlCodec.decodeControl(JSONEncoder().encode(FanControl.targetTemperature(90)))

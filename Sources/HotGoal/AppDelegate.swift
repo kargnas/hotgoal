@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusView = ThermalMotesStatusView()
     private let menu = NSMenu()
-    private let temperatureItem = NSMenuItem(title: "Reading CPU temperature…", action: nil, keyEquivalent: "")
+    private let temperatureItem = NSMenuItem(title: "Reading case temperature…", action: nil, keyEquivalent: "")
     private let fanStatusItem = NSMenuItem(title: "Reading fans…", action: nil, keyEquivalent: "")
     private let fanStatusView = FanStatusMenuView()
     private let iconModeItem = NSMenuItem(title: "Icon", action: #selector(selectIconMode), keyEquivalent: "")
@@ -31,8 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     private lazy var temperatureLogWindow = TemperatureLogWindowController(log: temperatureLog)
     private var refreshTimer: Timer?
     private var temperature: Double?
-    private var displayTemperature: Double?
-    private var temperatureSmoother = TemperatureSmoother()
     private var fans: [FanSnapshot] = []
     private var hasControllerConflict = false
     private var displayMode: DisplayMode
@@ -66,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             hot: defaults.double(forKey: DefaultsKey.hotThreshold)
         )
         savedControl = defaults.data(forKey: DefaultsKey.savedFanControl)
-            .flatMap { try? FanControlCodec.decodeControl($0) }
+            .flatMap(SavedControlRestore.savedControl(from:))
         reader = try? SMCReader()
         super.init()
     }
@@ -112,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
         guard let button = statusItem.button else { return }
         statusItem.autosaveName = "HotGoalMenuBarItem"
         button.imageScaling = .scaleProportionallyDown
-        button.setAccessibilityLabel("CPU temperature")
+        button.setAccessibilityLabel("Case temperature")
         statusView.frame = button.bounds
         statusView.autoresizingMask = [.width, .height]
         button.addSubview(statusView)
@@ -242,8 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
     }
 
     @objc private func refresh() {
-        temperature = reader?.cpuTemperature()?.average
-        displayTemperature = temperatureSmoother.update(temperature)
+        temperature = reader?.caseTemperature()
         updateStatusItem()
         refreshFans()
     }
@@ -337,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                 alreadyAttempted: savedControlRestoreAttempted
             ) {
                 savedControlRestoreAttempted = true
-                // The saved choice supersedes the first-run 60 °C default.
+                // The saved choice supersedes the first-run default.
                 pendingInitialTarget = false
                 applyFanControl(restored)
             }
@@ -353,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
                     .targetTemperature(FirstRunTarget.celsius),
                     confirmation: (
                         headline: "Fan control is on",
-                        body: "Now holding \(target) °C. Pick another target under Maintain Target Temperature."
+                        body: "Now holding the case at \(target) °C. Pick another target under Maintain Target Temperature."
                     )
                 )
             }
@@ -429,8 +426,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     private func updateStatusItem() {
         guard let button = statusItem.button else { return }
-        guard let temperature = displayTemperature else {
-            temperatureItem.title = "CPU temperature unavailable"
+        guard let temperature else {
+            temperatureItem.title = "Case temperature unavailable"
             statusItem.length = displayMode == .icon ? NSStatusItem.squareLength : NSStatusItem.variableLength
             statusView.update(temperature: nil, band: nil)
             statusView.isHidden = true
@@ -438,15 +435,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
             button.image = symbol(named: "exclamationmark.triangle")
             button.imagePosition = displayMode == .icon ? .imageOnly : .imageLeading
             if displayMode == .number { trimCombinedStatusItemWidth(for: button) }
-            button.toolTip = "CPU temperature unavailable"
+            button.toolTip = "Case temperature unavailable"
             button.setAccessibilityValue("Unavailable")
             return
         }
 
         let band = TemperatureBand.classify(temperature, thresholds: thresholds)
         let precise = String(format: "%.1f °C", temperature)
-        temperatureItem.title = "CPU: \(precise) · \(band.label)"
-        button.toolTip = "CPU \(precise) · \(band.label)"
+        temperatureItem.title = "Case: \(precise) · \(band.label)"
+        button.toolTip = "Case \(precise) · \(band.label)"
         button.setAccessibilityValue("\(precise), \(band.label)")
 
         switch displayMode {
@@ -488,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUUpd
 
     private func symbol(named name: String) -> NSImage? {
         let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "CPU temperature")?
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Case temperature")?
             .withSymbolConfiguration(configuration)
         image?.isTemplate = true
         return image

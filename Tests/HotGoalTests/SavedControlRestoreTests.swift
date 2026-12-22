@@ -2,6 +2,16 @@ import XCTest
 @testable import HotGoalCore
 
 final class SavedControlRestoreTests: XCTestCase {
+    func testSavedTargetOutsideTheChoicesBecomesTheDefaultTarget() throws {
+        let outsideChoices = try JSONEncoder().encode(FanControl.targetTemperature(70))
+        XCTAssertEqual(SavedControlRestore.savedControl(from: outsideChoices), .targetTemperature(FirstRunTarget.celsius))
+
+        for control in [FanControl.targetTemperature(38), .noise(.quiet), .noise(.systemDefault)] {
+            XCTAssertEqual(SavedControlRestore.savedControl(from: try FanControlCodec.encode(control)), control)
+        }
+        XCTAssertNil(SavedControlRestore.savedControl(from: Data("{}".utf8)))
+    }
+
     func testRestoresSavedControlOnlyWhenHelperReportsNone() {
         XCTAssertEqual(
             SavedControlRestore.controlToApply(
