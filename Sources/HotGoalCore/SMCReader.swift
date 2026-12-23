@@ -25,7 +25,7 @@ public final class SMCReader {
             case let .invalidKey(key): "Invalid SMC key: \(key)"
             case .invalidFan: "Invalid or unavailable fan"
             case .invalidPercentage: "Fan percentage must be between 0 and 100"
-            case .temperatureUnavailable: "CPU temperature is unavailable"
+            case .temperatureUnavailable: "Case or CPU temperature is unavailable"
             case .rootRequired: "Fan control requires root privileges"
             case let .unsupportedValueType(type): "Unsupported SMC value type: \(type)"
             case .restoreFailed: "Failed to restore automatic fan control"
@@ -100,7 +100,8 @@ public final class SMCReader {
         "TC0C", "TC1C", "TC2C", "TC3C", "TC4C", "TC5C", "TC6C", "TC7C",
     ]
     private static let cpuDieAverageKey = "TCMb"
-    private static let cpuDieMaximumKey = "TCMz"
+    /// The firmware's estimate for each zone of the case; the number of zones depends on the model.
+    private static let caseZoneKeys = ["TVS0", "TVS1", "TVS2", "TVS3", "TVS4"]
 
     private var connection: io_connect_t = 0
     private let isAppleSilicon: Bool
@@ -130,15 +131,17 @@ public final class SMCReader {
         if connection != 0 { IOServiceClose(connection) }
     }
 
-    public func cpuTemperature() -> CPUTemperature? {
-        if isAppleSilicon {
-            guard let average = temperature(for: Self.cpuDieAverageKey) else { return nil }
-            // M5 and later SMC firmware has no die maximum key.
-            return CPUTemperature(average: average, hotspot: temperature(for: Self.cpuDieMaximumKey))
-        }
+    /// The hottest zone of the case.
+    public func caseTemperature() -> Double? {
+        Self.caseZoneKeys.compactMap(temperature(for:)).max()
+    }
+
+    /// The CPU die average, or the core average on Intel.
+    public func cpuTemperature() -> Double? {
+        if isAppleSilicon { return temperature(for: Self.cpuDieAverageKey) }
         let readings = Self.intelKeys.compactMap(temperature(for:))
         guard !readings.isEmpty else { return nil }
-        return CPUTemperature(average: readings.reduce(0, +) / Double(readings.count), hotspot: nil)
+        return readings.reduce(0, +) / Double(readings.count)
     }
 
     private func temperature(for key: String) -> Double? {

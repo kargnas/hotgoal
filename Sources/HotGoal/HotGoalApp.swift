@@ -22,11 +22,11 @@ enum HotGoalApp {
         if CommandLine.arguments.contains("--print-temperature") {
             do {
                 let reader = try SMCReader()
-                guard let temperature = reader.cpuTemperature()?.average else {
-                    fputs("CPU temperature unavailable\n", stderr)
+                guard let temperature = reader.caseTemperature() else {
+                    fputs("Case temperature unavailable\n", stderr)
                     exit(1)
                 }
-                print(String(format: "CPU temperature: %.1f °C", temperature))
+                print(String(format: "Case temperature: %.1f °C", temperature))
             } catch {
                 fputs("\(error.localizedDescription)\n", stderr)
                 exit(1)
@@ -62,7 +62,7 @@ enum HotGoalApp {
                     MainActor.assumeIsolated {
                         HelperApprovalOverlay.shared.showConfirmation(
                             headline: "Fan control is on",
-                            body: "Now holding \(Int(FirstRunTarget.celsius)) °C. Pick another target under Maintain Target Temperature."
+                            body: "Now holding the case at \(Int(FirstRunTarget.celsius)) °C. Pick another target under Maintain Target Temperature."
                         )
                     }
                 }

@@ -1,8 +1,17 @@
+import Foundation
+
 /// Reapplies the user's last fan selection when the helper reports no active controller.
 /// The helper deliberately forgets its control whenever the app disconnects or the helper
 /// restarts, so without this every relaunch silently lands back on macOS automatic control
 /// while the menu shows the last selection as unchecked.
 public enum SavedControlRestore {
+    /// A saved target that is no longer among the choices becomes the default target. Dropping it
+    /// would end fan control on the next launch without telling the user.
+    public static func savedControl(from data: Data) -> FanControl? {
+        guard let control = try? JSONDecoder().decode(FanControl.self, from: data) else { return nil }
+        return control.isValid ? control : .targetTemperature(FirstRunTarget.celsius)
+    }
+
     /// `alreadyAttempted` is the storm guard: one restore per observed drop. The caller
     /// rearms it when the helper reports a non-nil control again, so a failed restore
     /// leaves the menu honestly on System Default instead of retrying every poll.

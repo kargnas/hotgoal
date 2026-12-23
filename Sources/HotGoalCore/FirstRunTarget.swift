@@ -2,7 +2,7 @@
 /// user approves the helper and lands back on a menu that still looks inert, with no fan
 /// control running and nothing telling them the approval worked.
 public enum FirstRunTarget {
-    public static let celsius: Double = 60
+    public static let celsius: Double = 42
 
     /// True only on the edge into an approved helper, never on the polls that follow.
     ///

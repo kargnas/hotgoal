@@ -3,77 +3,123 @@ import XCTest
 
 final class FanServiceTests: XCTestCase {
     func testTemperatureGapDuringSleepKeepsTargetControl() throws {
+        // Sleep and wake can leave either temperature unreadable.
+        for loseReading in [
+            { (hardware: FakeFanHardware) in hardware.caseCelsius = nil },
+            { (hardware: FakeFanHardware) in hardware.cpuCelsius = nil },
+        ] {
+            let hardware = FakeFanHardware()
+            let service = FanService(hardware: hardware)
+            let target = FanControl.targetTemperature(40)
+            try service.setControl(FanControlCodec.encode(target)).get()
+
+            loseReading(hardware)
+            service.reconcile()
+            XCTAssertEqual(try FanControlCodec.decodeStatus(service.status().get()).control, target)
+            // macOS drives the fans while the helper cannot measure.
+            XCTAssertEqual(hardware.automaticRestores, 1)
+
+            // Once readings return, the helper resumes the target without a new command from the app.
+            hardware.caseCelsius = 41
+            hardware.cpuCelsius = 70
+            let writesBeforeResume = hardware.writtenTargets.count
+            service.reconcile()
+            XCTAssertEqual(hardware.writtenTargets.count, writesBeforeResume + 1)
+        }
+    }
+
+    func testMacWithoutCaseSensorsStaysOnAutomaticControl() throws {
         let hardware = FakeFanHardware()
+        hardware.caseCelsius = nil
         let service = FanService(hardware: hardware)
-        let target = FanControl.targetTemperature(60)
-        try service.setControl(FanControlCodec.encode(target)).get()
 
-        // Sleep and wake can leave the CPU temperature keys unreadable.
-        hardware.temperature = nil
-        service.reconcile()
-        XCTAssertEqual(try FanControlCodec.decodeStatus(service.status().get()).control, target)
-        // macOS drives the fans while the helper cannot measure.
-        XCTAssertEqual(hardware.automaticRestores, 1)
+        for control in [FanControl.targetTemperature(42), .noise(.quiet)] {
+            XCTAssertThrowsError(try service.setControl(FanControlCodec.encode(control)).get())
+            XCTAssertNil(try FanControlCodec.decodeStatus(service.status().get()).control)
+        }
+        XCTAssertEqual(hardware.writtenTargets, [])
+        XCTAssertEqual(hardware.automaticRestores, 2)
+    }
 
-        // Once readings return, the helper resumes the target without a new command from the app.
-        hardware.temperature = CPUTemperature(average: 75, hotspot: 85)
-        for _ in 0..<TemperatureAverage.sampleCount { service.reconcile() }
-        XCTAssertFalse(hardware.writtenTargets.isEmpty)
+    func testControlStartsOnAFanThatMacOSHasStopped() throws {
+        let hardware = FakeFanHardware()
+        hardware.currentRPM = 0
+        let service = FanService(hardware: hardware)
+
+        for control in [FanControl.targetTemperature(42), .noise(.quiet)] {
+            try service.setControl(FanControlCodec.encode(control)).get()
+            XCTAssertEqual(hardware.writtenTargets.last, [1_000])
+        }
+
+        hardware.caseCelsius = TargetTemperatureController.caseLimit
+        try service.setControl(FanControlCodec.encode(.targetTemperature(42))).get()
+        let firstStep = try XCTUnwrap(hardware.writtenTargets.last?.first)
+        XCTAssert((1_001..<1_100).contains(firstStep))
     }
 
     func testRaisingTheTargetQuietsTheFansInTheSameCall() throws {
         let hardware = FakeFanHardware()
-        hardware.temperature = CPUTemperature(average: 57, hotspot: 70)
+        hardware.caseCelsius = 39
         let service = FanService(hardware: hardware)
-        try service.setControl(FanControlCodec.encode(.targetTemperature(60))).get()
-        for _ in 1..<TemperatureAverage.sampleCount { service.reconcile() }
-        let writesBeforeChange = hardware.writtenTargets.count
+        try service.setControl(FanControlCodec.encode(.targetTemperature(36))).get()
+        XCTAssertGreaterThan(try XCTUnwrap(hardware.writtenTargets.last?.first), 2_000)
 
-        // The reported case: 57 °C while holding 60 °C, then 70 °C is picked. 13 °C below the new
-        // target asks for 1,690 fewer RPM, more than the fake fan's 2,000 → 1,000 RPM range, so the
-        // fans must reach the minimum inside this one call.
-        try service.setControl(FanControlCodec.encode(.targetTemperature(70))).get()
-        XCTAssertEqual(hardware.writtenTargets.count, writesBeforeChange + 1)
+        try service.setControl(FanControlCodec.encode(.targetTemperature(42))).get()
         XCTAssertEqual(hardware.writtenTargets.last, [1_000])
     }
 
-    func testEitherDieReadingCanBeCritical() {
-        XCTAssertFalse(CPUTemperature(average: 89.9, hotspot: 104.9).isCritical)
-        XCTAssertTrue(CPUTemperature(average: 80, hotspot: 105).isCritical)
-        XCTAssertTrue(CPUTemperature(average: 90, hotspot: nil).isCritical)
+    func testQuietHoldsTheMinimumOnlyWhileTheCaseIsBelowItsLimit() throws {
+        let hardware = FakeFanHardware()
+        let service = FanService(hardware: hardware)
+        hardware.caseCelsius = 41
+        try service.setControl(FanControlCodec.encode(.noise(.quiet))).get()
+        XCTAssertEqual(hardware.writtenTargets.last, [1_000])
+
+        hardware.caseCelsius = TargetTemperatureController.caseLimit
+        try service.setControl(FanControlCodec.encode(.noise(.quiet))).get()
+        XCTAssertGreaterThan(try XCTUnwrap(hardware.writtenTargets.last?.first), 2_000)
     }
 
-    func testCriticalHotspotRampsFansInsteadOfJumpingToMaximum() throws {
+    func testSustainedCPUHeatReachesTheFansThroughTheService() throws {
         let hardware = FakeFanHardware()
-        hardware.temperature = CPUTemperature(average: 80, hotspot: 106)
+        hardware.caseCelsius = 35
+        hardware.cpuCelsius = 100
         let service = FanService(hardware: hardware)
-        try service.setControl(FanControlCodec.encode(.targetTemperature(85))).get()
+        try service.setControl(FanControlCodec.encode(.targetTemperature(42))).get()
+        XCTAssertEqual(hardware.writtenTargets.last, [1_000])
 
-        // The third consecutive critical sample trips the safety override even though the die
-        // average sits below the target. The fake fan runs at 2,000 RPM with a 5,000 RPM maximum,
-        // so the first override write must land in between.
-        service.reconcile()
-        service.reconcile()
-        let firstOverrideWrite = try XCTUnwrap(hardware.writtenTargets.last?.first)
-        XCTAssertGreaterThan(firstOverrideWrite, 2000)
-        XCTAssertLessThan(firstOverrideWrite, 5000)
+        for _ in 1..<TemperatureAverage.sampleCount { service.reconcile() }
+        // Applying the control again restarts the ramp from the 2,000 RPM the fake fan reports, so
+        // the first write above it is one gradual step and not a jump to the 5,000 RPM maximum.
+        try service.setControl(FanControlCodec.encode(.targetTemperature(42))).get()
+        let firstStep = try XCTUnwrap(hardware.writtenTargets.last?.first)
+        XCTAssertGreaterThan(firstStep, 2_000)
+        XCTAssertLessThan(firstStep, 2_200)
     }
 }
 
 private final class FakeFanHardware: FanHardware {
-    var temperature: CPUTemperature? = CPUTemperature(average: 70, hotspot: 80)
+    var caseCelsius: Double? = 40
+    var cpuCelsius: Double? = 70
+    var currentRPM = 2000
     private(set) var automaticRestores = 0
     private(set) var writtenTargets: [[Int]] = []
 
-    func cpuTemperature() -> CPUTemperature? { temperature }
+    func caseTemperature() -> Double? { caseCelsius }
+
+    func cpuTemperature() -> Double? { cpuCelsius }
 
     func fanSnapshots() throws -> [FanSnapshot] {
-        [FanSnapshot(index: 0, currentRPM: 2000, minimumRPM: 1000, maximumRPM: 5000, targetRPM: 2000, mode: 1)]
+        [FanSnapshot(index: 0, currentRPM: currentRPM, minimumRPM: 1000, maximumRPM: 5000, targetRPM: 2000, mode: 1)]
     }
 
     func setFanPercentage(_ percentage: Int) throws {}
 
-    func setFanTargets(_ targets: [Int]) throws { writtenTargets.append(targets) }
+    /// Like `SMCReader`, accepts no target outside the fan's range.
+    func setFanTargets(_ targets: [Int]) throws {
+        guard targets.allSatisfy({ (1000...5000).contains($0) }) else { throw SMCReader.ReaderError.invalidFan }
+        writtenTargets.append(targets)
+    }
 
     func restoreAutomatic() throws { automaticRestores += 1 }
 }

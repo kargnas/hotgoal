@@ -1,7 +1,6 @@
 import Foundation
 
-// Fan hysteresis and asymmetric slew limits are adapted from
-// leaperone/smctl (MIT); see THIRD_PARTY_NOTICES.md.
+// Asymmetric slew limits are adapted from leaperone/smctl (MIT); see THIRD_PARTY_NOTICES.md.
 
 public let fanHelperMachServiceName = "as.kargn.hotgoal.helper"
 public let fanHelperBundleIdentifier = "as.kargn.hotgoal.helper"
@@ -72,7 +71,8 @@ public enum FanControl: Codable, Equatable, Sendable {
     case noise(NoiseMode)
     case targetTemperature(Double)
 
-    public static let targetTemperatureChoices = stride(from: 40.0, through: 85.0, by: 5.0).map { $0 }
+    /// Case temperatures in °C.
+    public static let targetTemperatureChoices = stride(from: 36.0, through: 42.0, by: 2.0).map { $0 }
 
     public var isValid: Bool {
         switch self {
@@ -115,78 +115,37 @@ public struct FanControlStatus: Codable, Equatable, Sendable {
 }
 
 public enum TargetTemperatureController {
-    public static let deadband = 0.5
-    // The helper runs every second; FanTargetStabilizer keeps every rise gradual.
-    public static let rpmPerDegreePerCycle = 10.0
-    // Cooling scales with the squared error. Within a degree or two of the target the error is
-    // mostly sensor noise and thermal lag, so small steps (10 RPM at 1 °C, 40 RPM at 2 °C) let the
-    // fans settle instead of dropping to minimum and spinning back up. Once a load ends the CPU
-    // falls several degrees below the target, and larger steps (250 RPM at 5 °C) quiet the fans
-    // quickly.
-    public static let coolingRPMPerSquareDegreePerCycle = 10.0
+    /// The SMC firmware slows the CPU to cool the case, not the CPU: once a case zone passes
+    /// 46.5 °C, it cuts chip power until the zone is back at 45 °C. Those limits are the same on
+    /// the M1 Max through M5 Max MacBook Pros checked, so the fans must be at maximum by 45 °C.
+    public static let caseLimit = 45.0
+    /// The fans leave minimum speed this far below the target and reach maximum this far above it.
+    public static let caseBand = 1.5
+    /// Quiet is the same control at the warmest target that still keeps the case under its limit.
+    public static let quietTarget = caseLimit - caseBand
+
+    /// The case takes minutes to warm up while the CPU takes seconds, so a cool case says nothing
+    /// about the CPU. An all-core load on an M4 Max at minimum fan speed reached a 96 °C die
+    /// average with the case still at 41 °C. macOS holds that average at 97 °C.
+    public static let cpuGuardStart = 90.0
+    public static let cpuGuardFull = 100.0
 
     public static func targets(
-        celsius: Double,
+        caseCelsius: Double,
         target: Double,
+        cpuAverage: Double?,
         fans: [FanSnapshot]
     ) -> [Int] {
-        guard celsius.isFinite else { return fans.map(\.maximumRPM) }
-        if celsius >= 90 { return fans.map(\.maximumRPM) }
-        let error = celsius - target
-        let adjustment = abs(error) <= deadband ? 0 : Int((error > 0
-            ? error * rpmPerDegreePerCycle
-            : -error * error * coolingRPMPerSquareDegreePerCycle).rounded())
+        let caseDemand = (caseCelsius - (target - caseBand)) / (2 * caseBand)
+        let cpuDemand = cpuAverage.map { ($0 - cpuGuardStart) / (cpuGuardFull - cpuGuardStart) } ?? 0
+        let demand = min(max(caseDemand, cpuDemand, 0), 1)
+        // Every degree adds the same noise, not the same RPM, because extra RPM cools most near
+        // minimum speed: on an M4 Max, 1,350 to 2,180 RPM took 8 °C off the CPU and 2,900 to
+        // 4,300 RPM only 4 °C.
         return fans.map { fan in
-            // SMC's last target is the integral state; no second copy can drift out of sync.
-            // ponytail: add a derivative term only if measured thermal traces show sustained oscillation.
-            let currentTarget = fan.targetRPM.flatMap { $0 >= fan.minimumRPM ? $0 : nil } ?? fan.currentRPM
-            return min(max(currentTarget + adjustment, fan.minimumRPM), fan.maximumRPM)
+            let minimum = max(Double(fan.minimumRPM), 1)
+            return Int((minimum * pow(Double(fan.maximumRPM) / minimum, demand)).rounded())
         }
-    }
-}
-
-public struct CPUTemperature: Equatable, Sendable {
-    public static let criticalAverageCelsius = 90.0
-    // With the fans at maximum, a 75-second all-core load peaked the die maximum at 100.2 °C on
-    // an M3 Max and 92.2 °C on an M4 Max, so 105 °C means the fans are not keeping up.
-    public static let criticalHotspotCelsius = 105.0
-
-    /// The value shown, logged, and held at the target.
-    public let average: Double
-    /// The hottest point on the CPU die, where the SMC reports one.
-    public let hotspot: Double?
-
-    public init(average: Double, hotspot: Double?) {
-        self.average = average
-        self.hotspot = hotspot
-    }
-
-    public var isCritical: Bool {
-        average >= Self.criticalAverageCelsius || (hotspot ?? -.infinity) >= Self.criticalHotspotCelsius
-    }
-}
-
-public struct CriticalTemperatureGate: Sendable {
-    // The die maximum follows whichever core is busiest and moves several degrees between
-    // one-second samples, so one critical reading is not evidence of real overheating. Three
-    // consecutive samples delay a genuine runaway response by at most two seconds.
-    public static let requiredConsecutiveSamples = 3
-    public static let maximumSampleGap: TimeInterval = 2
-
-    private var consecutiveCriticalSamples = 0
-    private var previousSampleTime: TimeInterval?
-
-    public init() {}
-
-    public mutating func register(_ temperature: CPUTemperature, at time: TimeInterval) -> Bool {
-        // A wake or stalled timer invalidates streak continuity the same way it invalidates
-        // the rolling average, so stale critical counts must not combine with fresh ones.
-        if let previousSampleTime, time - previousSampleTime > Self.maximumSampleGap {
-            consecutiveCriticalSamples = 0
-        }
-        previousSampleTime = time
-        consecutiveCriticalSamples = temperature.isCritical ? consecutiveCriticalSamples + 1 : 0
-        return consecutiveCriticalSamples >= Self.requiredConsecutiveSamples
     }
 }
 
@@ -220,9 +179,6 @@ public struct FanTargetStabilizer: Sendable {
     // Falling is not limited: a sudden drop in noise is welcome where a sudden rise is not, so
     // a lower target lands on the same tick the controller asks for it.
     public static let riseDecibelsPerSecond = 0.5
-    // The safety override drives every fan to maximum at 3 dB per second, about ten seconds
-    // from minimum, so even the safety response never jumps to full noise in one step.
-    public static let criticalRiseDecibelsPerSecond = 3.0
     // Steps scale with the current speed, so a stopped fan ramps as if it already ran this fast.
     static let rampFloorRPM = 1_000.0
 
@@ -236,32 +192,15 @@ public struct FanTargetStabilizer: Sendable {
         for fans: [FanSnapshot],
         at time: TimeInterval
     ) -> [Int] {
-        limit(requestedTargets, for: fans, at: time, riseDecibelsPerSecond: Self.riseDecibelsPerSecond)
-    }
-
-    /// The safety override: heads for every fan's maximum at the faster critical ramp.
-    public mutating func rampToMaximum(for fans: [FanSnapshot], at time: TimeInterval) -> [Int] {
-        limit(
-            fans.map(\.maximumRPM),
-            for: fans,
-            at: time,
-            riseDecibelsPerSecond: Self.criticalRiseDecibelsPerSecond
-        )
-    }
-
-    private mutating func limit(
-        _ requestedTargets: [Int],
-        for fans: [FanSnapshot],
-        at time: TimeInterval,
-        riseDecibelsPerSecond: Double
-    ) -> [Int] {
         // Without history (control just applied, or resumed after a failed tick), ramp one control
         // period from the speed the fans run at now, so the first write stays on the ramp too.
+        // A fan that macOS has stopped runs below its minimum, and AppleSMC takes no target below
+        // the minimum, so that fan starts at its minimum.
         let startTargets = previousTargets.flatMap { $0.count == requestedTargets.count ? $0 : nil }
-            ?? fans.map(\.currentRPM)
+            ?? fans.map { max($0.currentRPM, $0.minimumRPM) }
         // A wake or stalled timer must not turn elapsed time into one large RPM jump.
         let elapsed = previousUpdateTime.map { min(max(0, time - $0), 2) } ?? 1
-        let riseFactor = pow(10, riseDecibelsPerSecond * elapsed / 50) - 1
+        let riseFactor = pow(10, Self.riseDecibelsPerSecond * elapsed / 50) - 1
         let limited = zip(startTargets, requestedTargets).map { previous, requested in
             guard requested > previous else { return requested }
             let speed = max(Double(previous), Self.rampFloorRPM)
