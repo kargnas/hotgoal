@@ -194,8 +194,10 @@ public struct FanTargetStabilizer: Sendable {
     ) -> [Int] {
         // Without history (control just applied, or resumed after a failed tick), ramp one control
         // period from the speed the fans run at now, so the first write stays on the ramp too.
+        // A fan that macOS has stopped runs below its minimum, and AppleSMC takes no target below
+        // the minimum, so that fan starts at its minimum.
         let startTargets = previousTargets.flatMap { $0.count == requestedTargets.count ? $0 : nil }
-            ?? fans.map(\.currentRPM)
+            ?? fans.map { max($0.currentRPM, $0.minimumRPM) }
         // A wake or stalled timer must not turn elapsed time into one large RPM jump.
         let elapsed = previousUpdateTime.map { min(max(0, time - $0), 2) } ?? 1
         let riseFactor = pow(10, Self.riseDecibelsPerSecond * elapsed / 50) - 1

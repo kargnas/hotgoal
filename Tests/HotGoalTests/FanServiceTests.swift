@@ -41,6 +41,22 @@ final class FanServiceTests: XCTestCase {
         XCTAssertEqual(hardware.automaticRestores, 2)
     }
 
+    func testControlStartsOnAFanThatMacOSHasStopped() throws {
+        let hardware = FakeFanHardware()
+        hardware.currentRPM = 0
+        let service = FanService(hardware: hardware)
+
+        for control in [FanControl.targetTemperature(42), .noise(.quiet)] {
+            try service.setControl(FanControlCodec.encode(control)).get()
+            XCTAssertEqual(hardware.writtenTargets.last, [1_000])
+        }
+
+        hardware.caseCelsius = TargetTemperatureController.caseLimit
+        try service.setControl(FanControlCodec.encode(.targetTemperature(42))).get()
+        let firstStep = try XCTUnwrap(hardware.writtenTargets.last?.first)
+        XCTAssert((1_001..<1_100).contains(firstStep))
+    }
+
     func testRaisingTheTargetQuietsTheFansInTheSameCall() throws {
         let hardware = FakeFanHardware()
         hardware.caseCelsius = 39
@@ -85,6 +101,7 @@ final class FanServiceTests: XCTestCase {
 private final class FakeFanHardware: FanHardware {
     var caseCelsius: Double? = 40
     var cpuCelsius: Double? = 70
+    var currentRPM = 2000
     private(set) var automaticRestores = 0
     private(set) var writtenTargets: [[Int]] = []
 
@@ -93,12 +110,16 @@ private final class FakeFanHardware: FanHardware {
     func cpuTemperature() -> Double? { cpuCelsius }
 
     func fanSnapshots() throws -> [FanSnapshot] {
-        [FanSnapshot(index: 0, currentRPM: 2000, minimumRPM: 1000, maximumRPM: 5000, targetRPM: 2000, mode: 1)]
+        [FanSnapshot(index: 0, currentRPM: currentRPM, minimumRPM: 1000, maximumRPM: 5000, targetRPM: 2000, mode: 1)]
     }
 
     func setFanPercentage(_ percentage: Int) throws {}
 
-    func setFanTargets(_ targets: [Int]) throws { writtenTargets.append(targets) }
+    /// Like `SMCReader`, accepts no target outside the fan's range.
+    func setFanTargets(_ targets: [Int]) throws {
+        guard targets.allSatisfy({ (1000...5000).contains($0) }) else { throw SMCReader.ReaderError.invalidFan }
+        writtenTargets.append(targets)
+    }
 
     func restoreAutomatic() throws { automaticRestores += 1 }
 }
