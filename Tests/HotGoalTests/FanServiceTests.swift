@@ -28,6 +28,19 @@ final class FanServiceTests: XCTestCase {
         }
     }
 
+    func testMacWithoutCaseSensorsStaysOnAutomaticControl() throws {
+        let hardware = FakeFanHardware()
+        hardware.caseCelsius = nil
+        let service = FanService(hardware: hardware)
+
+        for control in [FanControl.targetTemperature(42), .noise(.quiet)] {
+            XCTAssertThrowsError(try service.setControl(FanControlCodec.encode(control)).get())
+            XCTAssertNil(try FanControlCodec.decodeStatus(service.status().get()).control)
+        }
+        XCTAssertEqual(hardware.writtenTargets, [])
+        XCTAssertEqual(hardware.automaticRestores, 2)
+    }
+
     func testRaisingTheTargetQuietsTheFansInTheSameCall() throws {
         let hardware = FakeFanHardware()
         hardware.caseCelsius = 39
